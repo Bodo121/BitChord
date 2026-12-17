@@ -32,15 +32,14 @@ jobs:
           UPSTREAM_TAG=$(gh release view --repo kushagrasinghx/BitChord --json tagName --jq .tagName)
           test -n "$UPSTREAM_TAG"
           git fetch upstream "refs/tags/$UPSTREAM_TAG"
-          # Keep the fork's overlapping hunks (custom release pipeline, fork
-          # updater URL and Bluetooth repeat protection), while still merging
-          # all non-conflicting upstream changes. The guard below fails closed
-          # if any required fork integration point is lost.
+          # Preserve the fork's own Actions definitions. The GitHub Actions
+          # token has contents:write but cannot push workflow-file changes
+          # without the separate workflows permission. Keeping these files
+          # also prevents upstream CI/release automation replacing fork logic.
           git merge --no-edit -X ours FETCH_HEAD
+          git checkout ORIG_HEAD -- .github/workflows/
           python3 .github/scripts/check-fork.py
           git push origin HEAD:main
-  # GITHUB_TOKEN pushes do not trigger other push workflows. Explicitly call
-  # the release builder, even when upstream had nothing new to merge.
   release:
     needs: sync
     uses: ./.github/workflows/android.yml
