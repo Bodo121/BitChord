@@ -62,8 +62,28 @@ object AppUpdateChecker {
         val size: Long?,
     )
 
-    private const val LATEST_RELEASE_URL =
-        "https://api.github.com/repos/Bodo121/BitChord/releases/latest"
+    private const val CACHE_SUBDIR = "updates"
+    private const val PARTIAL_SUFFIX = ".part"
+    private const val MAX_RETRIES = 5
+    private const val RETRY_BASE_DELAY_MS = 1_000L
+
+    /**
+     * Owns the download so it isn't tied to the activity's composition.
+     */
+    private val downloadScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
+    private var downloadJob: Job? = null
+
+    /** The request currently in flight, so cancellation can interrupt it mid-read. */
+    @Volatile
+    private var activeCall: Call? = null
+
+    // Updates are intentionally sourced only from this fork.
+    private val RELEASE_REPOS = listOf("Bodo121/BitChord")
+
+    private fun releasesUrl(repo: String) = "https://api.github.com/repos/$repo/releases"
+    private fun latestReleaseUrl(repo: String) = "${releasesUrl(repo)}/latest"
+    private fun recentReleasesUrl(repo: String) = "${releasesUrl(repo)}?per_page=30"
+    private const val TV_APK_PREFIX = "BitChordTV-"
 
     private val json = Json { ignoreUnknownKeys = true }
 
