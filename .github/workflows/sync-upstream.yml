@@ -32,18 +32,14 @@ jobs:
           UPSTREAM_TAG=$(gh release view --repo kushagrasinghx/BitChord --json tagName --jq .tagName)
           test -n "$UPSTREAM_TAG"
           git fetch upstream "refs/tags/$UPSTREAM_TAG"
-          # Merge code with fork-side conflict preference.
+          FORK_BASE=$(git rev-parse HEAD)
+          # Merge upstream source while preferring fork-side conflicting hunks.
           git merge --no-edit -X ours FETCH_HEAD
-          # Restore the exact pre-merge fork workflow tree, including removal
-          # of workflow files newly introduced upstream. This avoids needing
-          # the elevated workflows permission on GITHUB_TOKEN.
-          git diff --name-only ORIG_HEAD -- .github/workflows/ | while IFS= read -r path; do
-            if git cat-file -e "ORIG_HEAD:$path" 2>/dev/null; then
-              git checkout ORIG_HEAD -- "$path"
-            else
-              git rm -f -- "$path"
-            fi
-          done
+          # Replace the entire workflow directory with the fork's pre-merge
+          # copy. Removing first is important: upstream-only workflow files
+          # must not remain staged, because GITHUB_TOKEN lacks workflows:write.
+          git rm -r -f --ignore-unmatch .github/workflows/
+          git checkout "$FORK_BASE" -- .github/workflows/
           python3 .github/scripts/check-fork.py
           git push origin HEAD:main
   release:
