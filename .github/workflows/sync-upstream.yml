@@ -22,7 +22,7 @@ jobs:
         with:
           ref: main
           fetch-depth: 0
-      - name: Merge latest official release while retaining fork patches
+      - name: Apply latest official release as a fork-side sync commit
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
@@ -33,14 +33,14 @@ jobs:
           test -n "$UPSTREAM_TAG"
           git fetch upstream "refs/tags/$UPSTREAM_TAG"
           FORK_BASE=$(git rev-parse HEAD)
-          # Merge upstream source while preferring fork-side conflicting hunks.
-          git merge --no-edit -X ours FETCH_HEAD
-          # Replace the entire workflow directory with the fork's pre-merge
-          # copy. Removing first is important: upstream-only workflow files
-          # must not remain staged, because GITHUB_TOKEN lacks workflows:write.
+          # Apply upstream's net source changes without importing upstream
+          # commits into the push. GitHub's token cannot push their workflow
+          # file commits, even when the final fork workflow tree is restored.
+          git merge --squash -X ours FETCH_HEAD
           git rm -r -f --ignore-unmatch .github/workflows/
-          git checkout "$FORK_BASE" -- .github/workflows/
+          git restore --source="$FORK_BASE" --staged --worktree .github/workflows/
           python3 .github/scripts/check-fork.py
+          git commit -m "Sync upstream $UPSTREAM_TAG while preserving fork patches"
           git push origin HEAD:main
   release:
     needs: sync
