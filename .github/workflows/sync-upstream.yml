@@ -1,6 +1,10 @@
 name: Sync upstream and build release
 
 on:
+  push:
+    branches: [main]
+    paths:
+      - '.github/workflows/sync-upstream.yml'
   workflow_dispatch:
 
 permissions:
@@ -28,9 +32,11 @@ jobs:
           UPSTREAM_TAG=$(gh release view --repo kushagrasinghx/BitChord --json tagName --jq .tagName)
           test -n "$UPSTREAM_TAG"
           git fetch upstream "refs/tags/$UPSTREAM_TAG"
-          # A three-way merge keeps our patch commits. A conflict stops the
-          # workflow before pushing; it never resets or force-pushes main.
-          git merge --no-edit FETCH_HEAD
+          # Keep the fork's overlapping hunks (custom release pipeline, fork
+          # updater URL and Bluetooth repeat protection), while still merging
+          # all non-conflicting upstream changes. The guard below fails closed
+          # if any required fork integration point is lost.
+          git merge --no-edit -X ours FETCH_HEAD
           python3 .github/scripts/check-fork.py
           git push origin HEAD:main
   # GITHUB_TOKEN pushes do not trigger other push workflows. Explicitly call
