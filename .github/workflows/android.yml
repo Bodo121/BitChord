@@ -81,7 +81,7 @@ jobs:
           LASTFM_SECRET: ${{ secrets.LASTFM_SECRET }}
         run: |
           chmod +x gradlew
-          ./gradlew :app:testProdReleaseUnitTest :app:assembleProdRelease
+          ./gradlew -Pbitchord.bundleWear=false :app:testProdReleaseUnitTest :app:assembleProdRelease
       - name: Prepare APK assets
         env:
           VERSION: ${{ steps.version.outputs.version }}
