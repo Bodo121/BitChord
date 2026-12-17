@@ -32,12 +32,18 @@ jobs:
           UPSTREAM_TAG=$(gh release view --repo kushagrasinghx/BitChord --json tagName --jq .tagName)
           test -n "$UPSTREAM_TAG"
           git fetch upstream "refs/tags/$UPSTREAM_TAG"
-          # Preserve the fork's own Actions definitions. The GitHub Actions
-          # token has contents:write but cannot push workflow-file changes
-          # without the separate workflows permission. Keeping these files
-          # also prevents upstream CI/release automation replacing fork logic.
+          # Merge code with fork-side conflict preference.
           git merge --no-edit -X ours FETCH_HEAD
-          git checkout ORIG_HEAD -- .github/workflows/
+          # Restore the exact pre-merge fork workflow tree, including removal
+          # of workflow files newly introduced upstream. This avoids needing
+          # the elevated workflows permission on GITHUB_TOKEN.
+          git diff --name-only ORIG_HEAD -- .github/workflows/ | while IFS= read -r path; do
+            if git cat-file -e "ORIG_HEAD:$path" 2>/dev/null; then
+              git checkout ORIG_HEAD -- "$path"
+            else
+              git rm -f -- "$path"
+            fi
+          done
           python3 .github/scripts/check-fork.py
           git push origin HEAD:main
   release:
