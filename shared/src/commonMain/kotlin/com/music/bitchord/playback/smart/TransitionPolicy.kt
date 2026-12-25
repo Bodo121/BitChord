@@ -26,6 +26,38 @@ import kotlin.math.floor
 import kotlin.math.max
 import kotlin.math.min
 
+/** Confidence tier selected by the transition policy. */
+enum class TransitionTier {
+    PLAIN_CROSSFADE,
+    DJ_ASSISTED,
+    BEATMATCHED,
+}
+
+/** The policy's routing decision and the evidence behind it. */
+data class TransitionPolicyVerdict(
+    val tier: TransitionTier,
+    val reasons: List<String>,
+    val beatConfidence: Double,
+)
+
+/** A scored entry or exit point from the analyzer. */
+data class RankedMixCandidate(
+    val time: Double,
+    val score: Double,
+    val type: String,
+    val rankScore: Double,
+    val discardedMusicSeconds: Double = 0.0,
+    val measured: Boolean = false,
+)
+
+/** The selected outgoing anchor and the amount of music it leaves behind. */
+data class MixOutAnchor(
+    val time: Double,
+    val type: String,
+    val discardedMusicSeconds: Double,
+)
+
+
 /**
  * The confidence-aware transition policy.
  *
@@ -85,36 +117,6 @@ fun stretchReachable(outgoingBpm: Double, incomingBpm: Double): Boolean {
 }
 
 /**
- * A vocal-activity mask value at or above this counts as singing.
- *
- * Measured on the open-unmix mask (Hymn for the Weekend, 2026-10-23): a clear
- * chorus reads 0.57–0.71, a soft verse over the music 0.2–0.4, an instrumental
- * break 0.02–0.15. The old 0.6 called a soft verse instrumental. The DSP
- * fallback mask is rescaled onto this scale when it is stored (see
- * [heuristicVocalOnModelScale]), and unmeasured instants are stored just under
- * it, so neither trips vocal logic on its own.
- */
-const val VOCAL_ACTIVE_THRESHOLD = 0.25
-
-/**
- * The DSP heuristic's vocal value, moved onto the model's scale: its own
- * decision boundary (0.6, where it was tuned) lands on [VOCAL_ACTIVE_THRESHOLD],
- * linearly on either side, so it decides exactly what it used to.
- */
-fun heuristicVocalOnModelScale(value: Double): Double {
-    if (!value.isFinite()) return value
-    val v = value.coerceIn(0.0, 1.0)
-    return if (v < HEURISTIC_VOCAL_THRESHOLD) {
-        v / HEURISTIC_VOCAL_THRESHOLD * VOCAL_ACTIVE_THRESHOLD
-    } else {
-        VOCAL_ACTIVE_THRESHOLD + (v - HEURISTIC_VOCAL_THRESHOLD) / (1 - HEURISTIC_VOCAL_THRESHOLD) * (1 - VOCAL_ACTIVE_THRESHOLD)
-    }
-}
-
-/** Where the DSP heuristic was tuned to call a frame sung. */
-private const val HEURISTIC_VOCAL_THRESHOLD = 0.6
-
-/**
  * How much of the outgoing track's remaining *music* a transition may skip by
  * ending before its content does. A transition is allowed to leave a short
  * tail unplayed; it is not allowed to cut the song short.
@@ -149,11 +151,6 @@ private val MIX_OUT_TYPE_SCORE = mapOf(
     "outro_start" to 0.9,
     "content_end" to 0.75,
 )
-
-/** Non-finite guards, matching the desktop planner's coercion of `NaN`/`Infinity` to zero. */
- fun Double.orZero(): Double = if (isFinite()) this else 0.0
-
- fun Double?.orZero(): Double = if (this != null && isFinite()) this else 0.0
 
  fun clamp(value: Double, min: Double, max: Double): Double =
     if (value.isFinite()) max(min, min(max, value)) else min
