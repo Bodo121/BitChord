@@ -28,8 +28,8 @@ jobs:
         run: |
           git config user.name 'github-actions[bot]'
           git config user.email '41898282+github-actions[bot]@users.noreply.github.com'
-          git remote add upstream https://github.com/kushagrasinghx/BitChord.git
-          UPSTREAM_TAG=$(gh release view --repo kushagrasinghx/BitChord --json tagName --jq .tagName)
+          git remote add upstream https://github.com/TeamBitChord/BitChord.git
+          UPSTREAM_TAG=$(gh release view --repo TeamBitChord/BitChord --json tagName --jq .tagName)
           test -n "$UPSTREAM_TAG"
           git fetch upstream "refs/tags/$UPSTREAM_TAG"
           FORK_BASE=$(git rev-parse HEAD)
