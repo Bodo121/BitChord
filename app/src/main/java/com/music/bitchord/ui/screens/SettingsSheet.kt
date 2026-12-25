@@ -262,6 +262,13 @@ fun SettingsScreen(
     val bestPart by AppSettings.showBestPart.collectAsStateWithLifecycle()
     val listenTogetherButton by AppSettings.showListenTogetherButton.collectAsStateWithLifecycle()
     val keepScreenOn by AppSettings.keepScreenOn.collectAsStateWithLifecycle()
+    val lockScreenPlayer by AppSettings.lockScreenPlayer.collectAsStateWithLifecycle()
+    val lockScreenWhenPaused by AppSettings.lockScreenWhenPaused.collectAsStateWithLifecycle()
+    val lockScreenLargeClock by AppSettings.lockScreenLargeClock.collectAsStateWithLifecycle()
+    val lockScreenAnimatedArtwork by AppSettings.lockScreenAnimatedArtwork.collectAsStateWithLifecycle()
+    val lockScreenTallArtwork by AppSettings.lockScreenTallArtwork.collectAsStateWithLifecycle()
+    val lockScreenQuickActions by AppSettings.lockScreenQuickActions.collectAsStateWithLifecycle()
+    val lockScreenKeepAwake by AppSettings.lockScreenKeepAwake.collectAsStateWithLifecycle()
     val reduceAnimation by AppSettings.reduceAnimation.collectAsStateWithLifecycle()
     val reduceDynamicBlur by AppSettings.reduceDynamicBlur.collectAsStateWithLifecycle()
     val disableBlendEffects by AppSettings.disableBlendEffects.collectAsStateWithLifecycle()
@@ -854,6 +861,7 @@ fun SettingsScreen(
             val automixSameAlbumTitle = stringResource(R.string.automix_same_album)
             row(
                 automixTitle, "crossfade", "smart fade", "mix", "beta",
+                automixSameAlbumTitle.takeIf { smartFade }, "album".takeIf { smartFade }, "gapless".takeIf { smartFade },
                 artTransitionTitle.takeIf { smartFade }, miniArtTransitionTitle.takeIf { smartFade },
             ) {
                 BypassedByBitPerfect(bitPerfectReady) {
@@ -903,12 +911,17 @@ fun SettingsScreen(
                 }
             }
             // Karaoke is opt-in while in beta: it works every song out on the phone as it
-            // plays, which only a fast one keeps up with, and it runs hot doing it. Turning
-            // it on says so first; turning it off needs no warning.
+            // plays, which only a fast one keeps up with for all four stems (a slower one
+            // finds the vocals alone), and it runs hot doing it. Turning it on says so
+            // first; turning it off needs no warning.
             val karaokeTitle = stringResource(R.string.karaoke_setting)
             row(karaokeTitle, "karaoke", "sing", "stems", "vocals", "beta") {
                 val karaokeFeature by AppSettings.karaokeFeature.collectAsStateWithLifecycle()
                 val karaokeUnsupported by com.music.bitchord.playback.karaoke.KaraokeDevice.unsupported
+                    .collectAsStateWithLifecycle()
+                val karaokeVocalsOnly by com.music.bitchord.playback.karaoke.KaraokeDevice.vocalsOnly
+                    .collectAsStateWithLifecycle()
+                val karaokeShortfalls by com.music.bitchord.playback.karaoke.KaraokeDevice.shortfalls
                     .collectAsStateWithLifecycle()
                 val setKaraoke = { on: Boolean ->
                     if (on) KaraokeAlert.asking = true else AppSettings.setKaraokeFeature(false)
@@ -918,8 +931,35 @@ fun SettingsScreen(
                     title = karaokeTitle,
                     badge = stringResource(R.string.beta),
                     subtitle = stringResource(
-                        if (karaokeUnsupported) R.string.karaoke_setting_unsupported else R.string.karaoke_setting_subtitle,
+                        when {
+                            karaokeUnsupported -> R.string.karaoke_setting_unsupported
+                            karaokeVocalsOnly -> R.string.karaoke_setting_vocals_only
+                            else -> R.string.karaoke_setting_subtitle
+                        },
                     ),
+                    // On the vocals alone, every check the phone failed for the stems, with
+                    // what it measured, under the line that says so.
+                    subtitleContent = if (!karaokeUnsupported && karaokeVocalsOnly && karaokeShortfalls.isNotEmpty()) {
+                        {
+                            Column {
+                                Text(
+                                    text = stringResource(R.string.karaoke_setting_vocals_only),
+                                    style = MaterialTheme.typography.bodyMedium,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                )
+                                for (shortfall in karaokeShortfalls) {
+                                    Text(
+                                        text = "• " + karaokeShortfallText(shortfall),
+                                        style = MaterialTheme.typography.bodySmall,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                        modifier = Modifier.padding(top = 2.dp),
+                                    )
+                                }
+                            }
+                        }
+                    } else {
+                        null
+                    },
                     trailing = { IosSwitch(checked = karaokeFeature, onCheckedChange = setKaraoke) },
                     onClick = { setKaraoke(!karaokeFeature) },
                 )
@@ -1021,6 +1061,21 @@ fun SettingsScreen(
                         onClick = { AppSettings.setSkipSilence(!skipSilence) },
                     )
                 }
+            }
+            val smartTrackBufferingTitle = stringResource(R.string.smart_track_buffering)
+            row(smartTrackBufferingTitle, "buffer", "buffering", "offline", "download", "network", "storage") {
+                SettingsRow(
+                    icon = SfIcons.Download,
+                    title = smartTrackBufferingTitle,
+                    subtitle = stringResource(R.string.smart_track_buffering_subtitle),
+                    trailing = {
+                        IosSwitch(
+                            checked = smartTrackBuffering,
+                            onCheckedChange = AppSettings::setSmartTrackBuffering,
+                        )
+                    },
+                    onClick = { AppSettings.setSmartTrackBuffering(!smartTrackBuffering) },
+                )
             }
             val hapticFeedbackTitle = stringResource(R.string.haptic_feedback)
             row(hapticFeedbackTitle, "haptic", "vibration", "feedback", "touch", "watch") {
