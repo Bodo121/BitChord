@@ -37,17 +37,10 @@ jobs:
           # commits into the push. GitHub's token cannot push their workflow
           # file commits, even when the final fork workflow tree is restored.
           if ! git merge --squash -X ours FETCH_HEAD; then
-            # -X ours resolves overlapping edits in favour of the fork. Git still
-            # reports modify/delete cases as unmerged; in those cases take the
-            # upstream side (including intentional upstream deletions).
-            while IFS= read -r -d '' path; do
-              if git cat-file -e ":3:$path" 2>/dev/null; then
-                git checkout --theirs -- "$path"
-                git add -- "$path"
-              else
-                git rm -f -- "$path"
-              fi
-            done < <(git diff --name-only --diff-filter=U -z)
+            # Upstream v1.12 intentionally removed these obsolete sources.
+            # Resolve the two modify/delete conflicts in favour of upstream.
+            git rm -f --ignore-unmatch app/src/main/cpp/jni/loopmix_jni.cpp
+            git rm -f --ignore-unmatch shared/src/commonTest/kotlin/com/music/bitchord/playback/smart/AdvancedAutomixPlannerTest.kt
           fi
           if test -n "$(git diff --name-only --diff-filter=U)"; then
             echo "Unresolved upstream conflicts remain" >&2
