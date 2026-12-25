@@ -11,7 +11,6 @@ import androidx.media3.exoplayer.audio.DefaultAudioSink
 import androidx.media3.exoplayer.audio.ForwardingAudioSink
 import com.music.bitchord.BuildConfig
 import com.music.bitchord.playback.AudioOutputStatus
-import com.music.bitchord.playback.loopmix.LoopMixPort
 import java.nio.ByteBuffer
 import java.nio.ByteOrder
 
@@ -136,33 +135,8 @@ class PrecisionAudioSink(
      */
     private var processedEndUs: Long = C.TIME_UNSET
 
-    // ---- The Automix loop mix (see [LoopMixPort]) -----------------------------------------
-
-    private val loop: LoopMixPort get() = dspChain.transition.loop
-
-    /** The port generation this sink's loop state belongs to. */
-    private var loopGeneration = -1
-
-    /** Outgoing: writing the renderer's mix and no longer consuming the song. */
-    private var loopGenerating = false
-    private var loopNextFrame = 0L
-    private var loopNextUs = 0L
-
-    /** Outgoing: the renderer has been fed at least once (its decks keep state from then on). */
-    private var loopRendering = false
-
-    /** Incoming: a block has been processed since it was armed. */
-    private var loopInStarted = false
-
-    /**
-     * What the delegate's timeline is ahead of the track's by, µs: silence
-     * inserted adds to it, frames dropped take from it. Handed to the delegate
-     * so its clock runs on without a jump, and taken back off every position
-     * reported, so the player still sees the true track position.
-     */
-    private var delegateOffsetUs = 0L
-
-    private val loopScratch = FloatArray(AudioBlock.DEFAULT_CAPACITY_FRAMES * 2)
+    /** The output stream offset the renderer last set, so a block's own track time can be told (Karaoke). */
+    private var streamOffsetUs = 0L
 
     override fun configure(audioSinkConfig: AudioSink.AudioSinkConfig) {
         val format = audioSinkConfig.format
@@ -211,7 +185,6 @@ class PrecisionAudioSink(
                     inputPcmEncoding = encoding
                     targetOutputEncoding = targetEncoding
                     isPrecisionActive = true
-                    publishLoopFormat(sampleRate, channelCount, true)
                     publishTelemetry(encoding, targetEncoding)
                     logConfig(
                         precisionActive = true,
@@ -237,7 +210,6 @@ class PrecisionAudioSink(
                             inputPcmEncoding = encoding
                             targetOutputEncoding = PcmEncoding.PCM_16BIT
                             isPrecisionActive = true
-                            publishLoopFormat(sampleRate, channelCount, true)
                             publishTelemetry(encoding, PcmEncoding.PCM_16BIT)
                             logConfig(
                                 precisionActive = true,
@@ -268,7 +240,6 @@ class PrecisionAudioSink(
         inputPcmEncoding = null
         targetOutputEncoding = null
         configuredSampleRate = 0
-        publishLoopFormat(0, 0, false)
         if (isAudible()) {
             AudioOutputStatus.publishOutputExactness(
                 exact = false,
@@ -317,12 +288,6 @@ class PrecisionAudioSink(
         if (bytesPerFrame <= 0) return true
         streaming = true
 
-        val port = loop
-        if (port.generation != loopGeneration) adoptLoopGeneration(port)
-        val outArm = port.outArm
-        if (outArm != null && loopGenerating) return generateLoop(outArm, outEncoding)
-        val inArm = port.inArm
-
         // 1. Drain pending output from previous cycle if delegate had backpressure
         if (outputByteBuffer.hasRemaining()) {
             val consumed = delegate.handleBuffer(
@@ -347,29 +312,6 @@ class PrecisionAudioSink(
             framesEmittedForInput = 0L
         }
         while (inputBuffer.remaining() >= bytesPerFrame) {
-            if (inArm != null) {
-                // Lining up with the deck, while this player is still silent:
-                // frames dropped, or silence written in their place.
-                val shift = port.pendingShift.get()
-                if (shift != 0L && canShift(inArm, presentationTimeUs)) {
-                    if (shift > 0) {
-                        val drop = minOf(shift, (inputBuffer.remaining() / bytesPerFrame).toLong())
-                        inputBuffer.position(inputBuffer.position() + (drop * bytesPerFrame).toInt())
-                        framesEmittedForInput += drop
-                        delegateOffsetUs -= Util.sampleCountToDurationUs(drop, configuredSampleRate)
-                        port.pendingShift.addAndGet(-drop)
-                        continue
-                    } else {
-                        val insert = minOf(-shift, audioBlock.capacityFrames.toLong()).toInt()
-                        if (!writeSilence(insert, advanceTimestamp(presentationTimeUs, framesEmittedForInput), outEncoding)) {
-                            return false
-                        }
-                        port.pendingShift.addAndGet(insert.toLong())
-                        if (outputByteBuffer.hasRemaining()) return false
-                        continue
-                    }
-                }
-            }
             val availableFrames = inputBuffer.remaining() / bytesPerFrame
             if (availableFrames <= 0) break
 
@@ -400,13 +342,7 @@ class PrecisionAudioSink(
                 }
             }
 
-            val loopBlockUs = advanceTimestamp(presentationTimeUs, framesEmittedForInput)
-            var tookOverHere = false
-            if (outArm != null) {
-                tookOverHere = spliceLoop(outArm, loopBlockUs, decodedFrames)
-            } else if (inArm != null) {
-                silenceUntilHandover(inArm, loopBlockUs, decodedFrames)
-            }
+            val trackBlockUs = advanceTimestamp(presentationTimeUs, framesEmittedForInput)
 
             // Process normalized Float32 samples through custom DSP chain
             dspChain.karaoke.blockTrackUs =
@@ -434,18 +370,6 @@ class PrecisionAudioSink(
             pendingAccessUnitCount = blockAccessUnits
             framesEmittedForInput += decodedFrames
 
-            if (blockTimeUs != C.TIME_UNSET) pendingPresentationTimeUs = blockTimeUs + delegateOffsetUs
-            if (inArm != null && blockTimeUs != C.TIME_UNSET) {
-                loop.processedUs = blockTimeUs - loop.streamOffsetUs +
-                    Util.sampleCountToDurationUs(decodedFrames.toLong(), configuredSampleRate)
-            }
-            if (tookOverHere) {
-                // From here the mix is what plays: the rest of the song's input
-                // stays where it is, and the renderer's blocks follow on.
-                loopGenerating = true
-                loopNextUs = blockTimeUs + Util.sampleCountToDurationUs(decodedFrames.toLong(), configuredSampleRate)
-                loop.tookOver = true
-            }
 
             val consumed = delegate.handleBuffer(
                 outputByteBuffer,
@@ -457,7 +381,6 @@ class PrecisionAudioSink(
                 // Delegate could not accept all output frames in this cycle
                 return false
             }
-            if (tookOverHere) return false
         }
 
         // Drop any incomplete trailing frame bytes so we don't stall
@@ -485,7 +408,7 @@ class PrecisionAudioSink(
      */
     override fun setOutputStreamOffsetUs(outputStreamOffsetUs: Long) {
         if (streaming) dspChain.onStreamBoundary()
-        loop.streamOffsetUs = outputStreamOffsetUs
+        streamOffsetUs = outputStreamOffsetUs
         super.setOutputStreamOffsetUs(outputStreamOffsetUs)
     }
 
@@ -499,9 +422,7 @@ class PrecisionAudioSink(
     override fun getCurrentPositionUs(sourceEnded: Boolean): Long {
         val delegatePosition = super.getCurrentPositionUs(sourceEnded)
         if (delegatePosition == AudioSink.CURRENT_POSITION_NOT_SET) return delegatePosition
-        // The delegate counts any silence the loop mix inserted, and none of the
-        // frames it dropped; the player is told the track's own position.
-        val position = delegatePosition - delegateOffsetUs
+        val position = delegatePosition
         val processed = processedEndUs
         if (processed != C.TIME_UNSET) {
             dspChain.transition.leadUs = (processed - position).coerceAtLeast(0L)
@@ -662,7 +583,6 @@ class PrecisionAudioSink(
     override fun flush() {
         processedEndUs = C.TIME_UNSET
         dspChain.transition.leadUs = 0L
-        loopInterrupted()
         streaming = false
         outputByteBuffer.clear()
         outputByteBuffer.flip()
@@ -680,7 +600,6 @@ class PrecisionAudioSink(
     override fun reset() {
         processedEndUs = C.TIME_UNSET
         dspChain.transition.leadUs = 0L
-        loopInterrupted()
         streaming = false
         processCounter = 0L
         outputByteBuffer.clear()
@@ -707,23 +626,6 @@ class PrecisionAudioSink(
             )
         }
         delegate.reset()
-    }
-
-    /**
-     * A flush or a reset drops everything queued: a loop mix this sink had
-     * started on is over (the controller reads [LoopMixPort.interrupted]).
-     * One merely armed, with nothing processed yet, survives: the incoming
-     * player's own start-up seek lands here.
-     */
-    private fun loopInterrupted() {
-        val port = loop
-        if ((port.outArm != null && loopRendering) || (port.inArm != null && loopInStarted)) {
-            port.interrupted = true
-        }
-        loopGenerating = false
-        loopRendering = false
-        loopInStarted = false
-        delegateOffsetUs = 0L
     }
 
     override fun handleDiscontinuity() {
@@ -937,16 +839,6 @@ class PrecisionAudioSink(
     companion object {
         private const val TAG = "PrecisionAudioSink"
         const val DEFAULT_CAPACITY_FRAMES: Int = 4096
-
-        /** Song <-> mix crossings: identical audio crossed this quickly is heard as one. */
-        private const val HANDOVER_SECONDS = 0.025
-
-        /** The loop mix's blocks, once it is all that plays, and how many go per call. */
-        private const val GENERATED_FRAMES = 1024
-        private const val MAX_GENERATED_BLOCKS = 16
-
-        /** An alignment shift stops this far (processed) before the incoming player's handover. */
-        private const val SHIFT_MARGIN_US = 300_000L
 
         /**
          * Widest channel layout the precision path will take on. Eight covers
