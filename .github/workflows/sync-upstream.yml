@@ -36,7 +36,24 @@ jobs:
           # Apply upstream's net source changes without importing upstream
           # commits into the push. GitHub's token cannot push their workflow
           # file commits, even when the final fork workflow tree is restored.
-          git merge --squash -X ours FETCH_HEAD
+          if ! git merge --squash -X ours FETCH_HEAD; then
+            # -X ours resolves overlapping edits in favour of the fork. Git still
+            # reports modify/delete cases as unmerged; in those cases take the
+            # upstream side (including intentional upstream deletions).
+            while IFS= read -r -d '' path; do
+              if git cat-file -e ":3:$path" 2>/dev/null; then
+                git checkout --theirs -- "$path"
+                git add -- "$path"
+              else
+                git rm -f -- "$path"
+              fi
+            done < <(git diff --name-only --diff-filter=U -z)
+          fi
+          if test -n "$(git diff --name-only --diff-filter=U)"; then
+            echo "Unresolved upstream conflicts remain" >&2
+            git diff --name-only --diff-filter=U
+            exit 1
+          fi
           git rm -r -f --ignore-unmatch .github/workflows/
           git restore --source="$FORK_BASE" --staged --worktree .github/workflows/
           python3 .github/scripts/check-fork.py
