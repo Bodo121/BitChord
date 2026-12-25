@@ -204,7 +204,23 @@ fun HomeScreen(
      * feed, which is YouTube's category page rather than the listener's Home.
      */
     homeLayout: HomeLayout = HomeLayout.Default,
+    /**
+     * Over the holidays the wordmark wears a Santa cap, and tapping it calls
+     * this (the caller plays something festive) while snow falls over Home.
+     * Null for no cap, whatever the date.
+     */
+    onSantaCapTap: (() -> Unit)? = null,
 ) {
+    // Read once: the season does not turn over while Home is on screen.
+    val holiday = remember { isHolidaySeason() }
+    // Each tap of the cap starts a fresh flurry.
+    var snowBurst by remember { mutableIntStateOf(0) }
+    val capTap: (() -> Unit)? = onSantaCapTap?.takeIf { holiday }?.let { tap ->
+        {
+            snowBurst++
+            tap()
+        }
+    }
     // YouTube's Listen again drawn as Speed dial, a grid at the head of Home
     // (see [SpeedDialShelf]); off leaves the shelf as the feed's other rows are.
     val speedDialOn by SpeedDialSetting.enabled.collectAsState()
@@ -792,6 +808,14 @@ private const val LOGO_TO_FONT = 0.9f
 
 /** ic_logo's viewport, 730 x 484. */
 private const val LOGO_ASPECT = 730f / 484f
+
+/** The Santa cap's brim against the wordmark's width: about as long as its top stroke. */
+private const val CAP_BRIM_TO_LOGO = 0.66f
+/** Where the brim's middle sits, as fractions of the mark. */
+private const val CAP_ANCHOR_X = 0.52f
+private const val CAP_ANCHOR_Y = 0.21f
+/** Worn at a jaunty angle, tipped to the left. */
+private const val CAP_TILT = -18f
 
 /** Home's section headings, big and bold as on Apple Music's Home. */
 @Composable
