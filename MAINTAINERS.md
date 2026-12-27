@@ -17,6 +17,7 @@ This list is automatically generated from GitHub repository contributor data.
 <!-- BEGIN CONTRIBUTORS -->
 - [@kushagrasinghx](https://github.com/kushagrasinghx)
 - [@Galaxyyss](https://github.com/Galaxyyss)
+- [@Bodo121](https://github.com/Bodo121)
 - [@KabirSinghBhatia](https://github.com/KabirSinghBhatia)
 - [@claude](https://github.com/claude)
 - [@Rudraksh88](https://github.com/Rudraksh88)
@@ -26,7 +27,6 @@ This list is automatically generated from GitHub repository contributor data.
 - [@MaverickRox](https://github.com/MaverickRox)
 - [@penetratorcwl](https://github.com/penetratorcwl)
 - [@justcontributor](https://github.com/justcontributor)
-- [@Bodo121](https://github.com/Bodo121)
 - [@Kaaaaii](https://github.com/Kaaaaii)
 - [@aaditya079](https://github.com/aaditya079)
 - [@hongducdev](https://github.com/hongducdev)
