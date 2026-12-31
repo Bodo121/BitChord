@@ -84,7 +84,7 @@ new upstream planner. v1.12 deliberately replaced LoopMix with MixPlanner;
 its obsolete native renderer, planner variants and renderer-only test are
 removed rather than restoring incompatible declarations. The entire previous
 fork snapshot remains recoverable from `backup/pre-upstream-2026-12-31`.
-The 42 differing resource files were reviewed by string key/value: all fork
+The 43 differing resource files were reviewed by string key/value: all fork
 entries already exist unchanged upstream; v1.12 restores missing translations.
 The Bluetooth policy and its tests, fork-only update source and its tests,
 phone/watch/TV identities, and ARM64 pipeline remain in place.
