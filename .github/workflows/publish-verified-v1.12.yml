@@ -1,0 +1,71 @@
+name: Publish verified BitChord v1.12
+
+on:
+  push:
+    branches:
+      - release/publish-v1.12.31506440
+    paths:
+      - .github/workflows/publish-verified-v1.12.yml
+
+permissions:
+  actions: read
+  contents: write
+
+concurrency:
+  group: publish-verified-v1.12.31506440
+  cancel-in-progress: false
+
+jobs:
+  publish:
+    if: github.repository == 'Bodo121/BitChord' && github.ref == 'refs/heads/release/publish-v1.12.31506440'
+    runs-on: ubuntu-latest
+    steps:
+      - name: Verify tested build and publish its exact APK
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REPO: Bodo121/BitChord
+          RUN_ID: '52993448822'
+          ARTIFACT_ID: '18342512017'
+          TESTED_SHA: d46a70bae227ffaea637d47d895df112584d4bb2
+          TAG: v1.12.31506440
+          PREVIOUS_TAG: v1.11.1.30281024
+          APK: BitChord-v1.12.31506440_arm64-v8a.apk
+          EXPECTED_SHA: 9fa8b6bcd4402e96e708d3589165901f9fd70d99d8412cd2b00868dc0035ddb5
+        run: |
+          set -euo pipefail
+          run_json=$(gh api "repos/$REPO/actions/runs/$RUN_ID")
+          jq -e --arg sha "$TESTED_SHA" '.status == "completed" and .conclusion == "success" and .head_sha == $sha' <<< "$run_json" >/dev/null
+          artifact_json=$(gh api "repos/$REPO/actions/artifacts/$ARTIFACT_ID")
+          jq -e --argjson run "$RUN_ID" '.name == "BitChord-prod-release-signed" and (.expired | not) and .workflow_run.id == $run' <<< "$artifact_json" >/dev/null
+          gh run download "$RUN_ID" --repo "$REPO" --name BitChord-prod-release-signed --dir dist
+          cd dist
+          test "$(find . -maxdepth 1 -name '*.apk' | wc -l)" -eq 1
+          printf '%s  %s\n' "$EXPECTED_SHA" "$APK" | sha256sum --check
+          sha256sum --check SHA256SUMS.txt
+          grep -Fq 'Verified using v2 scheme (APK Signature Scheme v2): true' signature.txt
+          grep -Fq 'certificate SHA-256 digest: c29266a2364bfd5f53944500ffdf8765597f22f275740ec05c2cc08f85dd18d1' signature.txt
+          grep -Fq "package: name='com.bodo121.bitchord'" badging.txt
+          grep -Fq "versionName='1.12.31506440'" badging.txt
+          grep -Fxq "native-code: 'arm64-v8a'" badging.txt
+          if grep -Fq application-debuggable badging.txt; then exit 1; fi
+          latest=$(gh api "repos/$REPO/releases/latest" --jq .tag_name)
+          if [[ "$latest" != "$PREVIOUS_TAG" ]]; then
+            echo "Unexpected latest release: $latest; refusing to replace it."
+            exit 1
+          fi
+          if gh release view "$TAG" --repo "$REPO" >/dev/null 2>&1; then
+            echo "Release already exists; refusing to overwrite it."
+            exit 1
+          fi
+          if gh api "repos/$REPO/git/ref/tags/$TAG" >/dev/null 2>&1; then
+            echo "Tag already exists; refusing to overwrite it."
+            exit 1
+          fi
+          gh release create "$TAG" "$APK" SHA256SUMS.txt --repo "$REPO" --target "$TESTED_SHA" --draft --title "BitChord Bodo v1.12.31506440" --notes "Upstream v1.12 integration preserving BMW Bluetooth repeat protection, fork updater and application identity. Signed ARM64 production APK. 1,828 tests passed, zero failed, one live-network test skipped. Signature matches the previous fork release. Build: https://github.com/Bodo121/BitChord/actions/runs/52993448822"
+          draft=$(gh api "repos/$REPO/releases?per_page=10" | jq -e --arg tag "$TAG" '.[] | select(.tag_name == $tag)')
+          jq -e --arg apk "$APK" --arg sha "sha256:$EXPECTED_SHA" --arg target "$TESTED_SHA" '.draft and .target_commitish == $target and any(.assets[]; .name == $apk and .digest == $sha)' <<< "$draft" >/dev/null
+          gh release edit "$TAG" --repo "$REPO" --draft=false --latest
+          result=$(gh api "repos/$REPO/releases/latest")
+          jq -e --arg tag "$TAG" --arg apk "$APK" --arg sha "sha256:$EXPECTED_SHA" '.tag_name == $tag and (.draft | not) and (.prerelease | not) and any(.assets[]; .name == $apk and .digest == $sha)' <<< "$result" >/dev/null
+          echo "Published verified release: $(jq -r .html_url <<< "$result")"
