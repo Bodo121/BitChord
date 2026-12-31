@@ -1,7 +1,5 @@
 package com.music.bitchord
 
-import com.music.bitchord.playback.ChristmasProgress
-
 import android.Manifest
 import android.content.Context
 import android.content.Intent
@@ -222,6 +220,7 @@ import com.music.bitchord.playback.QueueBuilder
 import com.music.bitchord.playback.QueueCoordinator
 import com.music.bitchord.playback.QueueCoordinator.asQueueEntry
 import com.music.bitchord.playback.QueueShuffle
+import com.music.bitchord.playback.ChristmasProgress
 import com.music.bitchord.ui.screens.isSpeedDialSource
 import com.music.bitchord.playback.QueueSource
 import com.music.bitchord.playback.cast.CastController
@@ -3272,6 +3271,7 @@ private fun BitChordApp(
                                             null
                                         },
                                         contentPadding = listPadding,
+                                        onSortChange = AppSettings::setLibrarySort,
                                     )
                                 }
                             } else if (pageRoute == AppRoute.Moods) {
@@ -3758,6 +3758,7 @@ private fun BitChordApp(
                                     artworkMotion = artworkMotion,
                                     replayYear = replayYearBadge,
                                     homeLayout = homeLayout,
+                                    onSantaCapTap = playChristmas,
                                     onTopPickLongPress = { pick ->
                                         pick.browseId?.let { browseId ->
                                             onShelfLongPress(
@@ -4331,7 +4332,9 @@ private fun BitChordApp(
                                 // folder offers (see `LocalSearchField`), adapted to
                                 // the one thing a playlist or album card carries: a
                                 // title.
-                                if (route is AppRoute.LibraryShowAll) {
+                                // The Playlists and Albums pages carry their own sort
+                                // control under the search field.
+                                if (route is AppRoute.LibraryShowAll && !usesSpotifyStylePage(route.shelf)) {
                                     Box {
                                         IconButton(onClick = { librarySortMenuOpen = true }) {
                                             Icon(

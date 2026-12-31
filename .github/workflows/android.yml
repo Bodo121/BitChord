@@ -2,7 +2,7 @@ name: Fork Release APK
 
 on:
   push:
-    branches: [main]
+    branches: [main, sync/upstream-2026-12-31]
     paths-ignore: ['**.md']
   workflow_dispatch:
   workflow_call:
@@ -11,7 +11,7 @@ permissions:
   contents: write
 
 concurrency:
-  group: fork-release
+  group: fork-release-${{ github.ref }}
   cancel-in-progress: true
 
 jobs:
@@ -21,7 +21,7 @@ jobs:
     steps:
       - uses: actions/checkout@v4
         with:
-          ref: main
+          persist-credentials: false
       - uses: actions/setup-java@v4
         with:
           java-version: '17'
@@ -29,9 +29,11 @@ jobs:
       - uses: android-actions/setup-android@v3
         with:
           cmdline-tools-version: '16111833'
-          packages: platform-tools
+          packages: platform-tools platforms;android-37 build-tools;36.0.0
           log-accepted-android-sdk-licenses: false
       - uses: gradle/actions/setup-gradle@v4
+      - name: Check fork invariants
+        run: python3 .github/scripts/check-fork.py
       - name: Configure ARM64-only phone APK
         run: |
           python3 - <<'PY'
@@ -65,6 +67,8 @@ jobs:
           if any(present) and not all(present):
               raise SystemExit('Set all four signing secrets; see FORK.md')
           signed = all(present)
+          if not signed and os.environ.get('GITHUB_REF_NAME', '').startswith('sync/'):
+              raise SystemExit('Integration release requires the existing four signing secrets')
           if signed:
               Path('bitchord-release.jks').write_bytes(base64.b64decode(os.environ['KEYSTORE_BASE64'], validate=False))
               def escape(s):
@@ -79,6 +83,8 @@ jobs:
         env:
           LASTFM_API_KEY: ${{ secrets.LASTFM_API_KEY }}
           LASTFM_SECRET: ${{ secrets.LASTFM_SECRET }}
+          LISTEN_TOGETHER_SERVER: ${{ secrets.LISTEN_TOGETHER_SERVER }}
+          ADDON_AUTH_SERVER: ${{ secrets.ADDON_AUTH_SERVER }}
         run: |
           chmod +x gradlew
           ./gradlew -Pbitchord.bundleWear=false :app:testProdReleaseUnitTest :app:assembleProdRelease
@@ -102,27 +108,37 @@ jobs:
           shutil.copy2(root / item['outputFile'],
                        f'dist/BitChord-v{os.environ["VERSION"]}_arm64-v8a.apk')
           PY
+      - name: Verify signed APK is a non-debug ARM64 fork release
+        if: steps.signing.outputs.signed == 'true'
+        run: |
+          set -euo pipefail
+          BUILD_TOOLS=$(find "$ANDROID_HOME/build-tools" -mindepth 1 -maxdepth 1 -type d | sort -V | tail -1)
+          for apk in dist/*.apk; do
+            "$BUILD_TOOLS/apksigner" verify --verbose --print-certs "$apk" | tee dist/signature.txt
+            "$BUILD_TOOLS/aapt" dump badging "$apk" | tee dist/badging.txt
+            grep -Fq "package: name='com.bodo121.bitchord'" dist/badging.txt
+            grep -Fxq "native-code: 'arm64-v8a'" dist/badging.txt
+            if grep -q application-debuggable dist/badging.txt; then
+              echo 'Refusing a debuggable APK'; exit 1
+            fi
+          done
+          (cd dist && sha256sum *.apk > SHA256SUMS.txt)
       - uses: actions/upload-artifact@v4
         with:
           name: BitChord-prod-release-${{ steps.signing.outputs.signed == 'true' && 'signed' || 'UNSIGNED' }}
-          path: dist/*_arm64-v8a.apk
+          path: dist/
           if-no-files-found: error
-      - name: Verify signed APKs are release builds
-        if: steps.signing.outputs.signed == 'true'
-        run: |
-          BUILD_TOOLS=$(find "$ANDROID_HOME/build-tools" -mindepth 1 -maxdepth 1 -type d | sort -V | tail -1)
-          for apk in dist/*.apk; do
-            "$BUILD_TOOLS/apksigner" verify "$apk"
-            BADGING=$("$BUILD_TOOLS/aapt" dump badging "$apk")
-            if ! grep -Fq "package: name='com.bodo121.bitchord'" <<< "$BADGING"; then
-              echo 'Refusing to publish an APK with the official package ID'; exit 1
-            fi
-            if grep -q application-debuggable <<< "$BADGING"; then
-              echo 'Refusing to publish a debuggable APK'; exit 1
-            fi
-          done
+      - name: Upload production test reports
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: production-test-reports
+          path: |
+            app/build/reports/tests/
+            app/build/test-results/
+          if-no-files-found: warn
       - name: Publish signed release to this fork
-        if: steps.signing.outputs.signed == 'true'
+        if: github.repository == 'Bodo121/BitChord' && github.ref == 'refs/heads/main' && steps.signing.outputs.signed == 'true'
         env:
           GH_TOKEN: ${{ github.token }}
           VERSION: ${{ steps.version.outputs.version }}

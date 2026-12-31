@@ -438,7 +438,12 @@ class AddonClient(rawBaseUrl: String, private val pickedQuality: String? = null)
                         response.code == 404 -> throw AddonNotFound()
                         response.code >= 500 -> throw AddonUnavailable("HTTP ${response.code}")
                         response.code != 429 -> throw AddonException("HTTP ${response.code}")
-                        attempt >= MAX_RETRIES -> throw AddonUnavailable("This addon is rate limiting BitChord")
+                        attempt >= MAX_RETRIES -> {
+                            val retryMs = retryAfterMs(response.header("Retry-After"), attempt)
+                            val next = System.currentTimeMillis() + retryMs
+                            if (next > quietUntilMs) quietUntilMs = next
+                            throw AddonUnavailable("This addon is rate limiting BitChord")
+                        }
                         else -> retryAfterMs(response.header("Retry-After"), attempt)
                     }
                 }

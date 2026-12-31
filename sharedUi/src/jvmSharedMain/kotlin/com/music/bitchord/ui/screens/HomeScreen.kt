@@ -373,7 +373,7 @@ fun HomeScreen(
 }
 
 /**
- * Home's chips, as YouTube Music draws them: separate rounded rectangles in a
+ * Home's chips: separate pills, matching Library's filter chips, in a
  * faint fill that scroll sideways, the selected one solid. There is no "All":
  * tapping the selected chip again clears it, back to the whole feed.
  */
@@ -411,10 +411,11 @@ private fun HomeChipItem(title: String, selected: Boolean, onClick: () -> Unit) 
     val label by animateColorAsState(if (selected) MaterialTheme.colorScheme.surface else ink, label = "chipLabel")
     Box(
         modifier = Modifier
-            .clip(ChipShape)
+            .height(CHIP_HEIGHT)
+            .clip(CircleShape)
             .background(fill)
             .clickable(onClick = onClick)
-            .padding(horizontal = 14.dp, vertical = 8.dp),
+            .padding(horizontal = 16.dp),
         contentAlignment = Alignment.Center,
     ) {
         Text(
@@ -426,7 +427,8 @@ private fun HomeChipItem(title: String, selected: Boolean, onClick: () -> Unit) 
     }
 }
 
-private val ChipShape = RoundedCornerShape(8.dp)
+/** Same pill as Library's Playlists / Albums / Artists chips. */
+private val CHIP_HEIGHT = 34.dp
 private val CHIP_SPACING = 8.dp
 /** The unselected chip's fill: the page's ink, faint enough to sit on the backdrop. */
 private const val CHIP_FILL_ALPHA = 0.1f
@@ -811,7 +813,12 @@ private const val LOGO_ASPECT = 730f / 484f
 
 /** The Santa cap's brim against the wordmark's width: about as long as its top stroke. */
 private const val CAP_BRIM_TO_LOGO = 0.66f
-/** Where the brim's middle sits, as fractions of the mark. */
+/**
+ * Where the brim's middle sits, as fractions of the mark: tipped as it is, its
+ * low left corner overhangs the top stroke's left end, clear of the stroke
+ * below, and its raised right end comes down onto the top stroke rather than
+ * leaving a hollow under it.
+ */
 private const val CAP_ANCHOR_X = 0.52f
 private const val CAP_ANCHOR_Y = 0.21f
 /** Worn at a jaunty angle, tipped to the left. */

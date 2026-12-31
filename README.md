@@ -96,8 +96,6 @@ Grab the latest signed APK from the [Releases](https://github.com/TeamBitChord/B
 
 On Windows, macOS, Linux or the web? Get **[BitChord for PC](https://github.com/TeamBitChord/BitChord-PC)**.
 
-On Windows, macOS, Linux or the web? Get **[BitChord for PC](https://github.com/TeamBitChord/BitChord-PC)**.
-
 
 </div>
 

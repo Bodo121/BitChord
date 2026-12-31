@@ -24,19 +24,27 @@ jobs:
 
       - uses: gradle/actions/setup-gradle@v4
 
-      - name: Write local.properties
-        run: |
-          echo "LASTFM_API_KEY=${{ secrets.LASTFM_API_KEY }}" > local.properties
-          echo "LASTFM_SECRET=${{ secrets.LASTFM_SECRET }}" >> local.properties
-          echo "LISTEN_TOGETHER_SERVER=${{ secrets.LISTEN_TOGETHER_SERVER }}" >> local.properties
+      - uses: android-actions/setup-android@v3
+        with:
+          cmdline-tools-version: '16111833'
+          log-accepted-android-sdk-licenses: false
+          packages: platform-tools platforms;android-37 build-tools;36.0.0
+
+      - name: Check fork invariants
+        run: python3 .github/scripts/check-fork.py
 
       - run: chmod +x gradlew
 
       - name: Tests (production release variant)
-        run: ./gradlew :app:testProdReleaseUnitTest
+        env:
+          LASTFM_API_KEY: ${{ secrets.LASTFM_API_KEY }}
+          LASTFM_SECRET: ${{ secrets.LASTFM_SECRET }}
+          LISTEN_TOGETHER_SERVER: ${{ secrets.LISTEN_TOGETHER_SERVER }}
+          ADDON_AUTH_SERVER: ${{ secrets.ADDON_AUTH_SERVER }}
+        run: ./gradlew -Pbitchord.bundleWear=false :app:testProdReleaseUnitTest
 
       - name: Upload test reports
-        if: failure()
+        if: always()
         uses: actions/upload-artifact@v4
         with:
           name: android-test-reports

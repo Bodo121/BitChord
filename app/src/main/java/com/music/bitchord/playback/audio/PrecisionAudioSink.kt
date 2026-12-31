@@ -346,7 +346,7 @@ class PrecisionAudioSink(
 
             // Process normalized Float32 samples through custom DSP chain
             dspChain.karaoke.blockTrackUs =
-                if (loopBlockUs == C.TIME_UNSET) C.TIME_UNSET else loopBlockUs - loop.streamOffsetUs
+                if (trackBlockUs == C.TIME_UNSET) C.TIME_UNSET else trackBlockUs - streamOffsetUs
             dspChain.process(audioBlock)
 
             // Encode processed samples to target PCM output buffer (Float32 or PCM16)
@@ -427,157 +427,8 @@ class PrecisionAudioSink(
         if (processed != C.TIME_UNSET) {
             dspChain.transition.leadUs = (processed - position).coerceAtLeast(0L)
         }
-        val port = loop
-        if (port.outArm != null || port.inArm != null) {
-            port.positionUs = position - port.streamOffsetUs
-            port.positionNanos = System.nanoTime()
-        }
         // Karaoke holds the audio back a fixed amount; the player is told what is heard.
         return position - dspChain.karaoke.latencyUs
-    }
-
-    // ---- The Automix loop mix ---------------------------------------------------------------
-
-    private fun publishLoopFormat(sampleRate: Int, channelCount: Int, precision: Boolean) {
-        loop.sampleRate = sampleRate
-        loop.channelCount = channelCount
-        loop.precision = precision
-    }
-
-    /** A new arm (or a disarm): whatever the sink was doing for the last one is dropped. */
-    private fun adoptLoopGeneration(port: LoopMixPort) {
-        loopGeneration = port.generation
-        loopGenerating = false
-        loopRendering = false
-        loopInStarted = false
-        port.tookOver = false
-        port.interrupted = false
-        port.resetSplice()
-    }
-
-    /**
-     * The outgoing side, block by block until the loop start: renders the mix
-     * from its decks' pre-roll on, and from 25 ms before mix frame 0 crosses the
-     * song's own audio over to it. True once the block reaches frame 0.
-     */
-    private fun spliceLoop(arm: LoopMixPort.OutArm, blockUs: Long, frames: Int): Boolean {
-        if (blockUs == C.TIME_UNSET || frames <= 0 || audioBlock.channelCount != 2) return false
-        val trackUs = blockUs - loop.streamOffsetUs
-        val start = Math.round((trackUs - arm.takeoverUs) * arm.sampleRate / 1_000_000.0)
-        val end = start + frames
-        if (end <= arm.firstFrame) return false
-        if (!loopRendering && start > arm.firstFrame + frames) {
-            // Armed too late to pre-roll the decks: no splice at all, rather than a cut.
-            loop.interrupted = true
-            return false
-        }
-        loopRendering = true
-        arm.renderer.render(start, loopScratch, 0, frames)
-        val handover = (HANDOVER_SECONDS * arm.sampleRate).toLong()
-        val samples = audioBlock.samples
-        val port = loop
-        val capture = LoopMixPort.SPLICE_CAPTURE
-        for (i in 0 until frames) {
-            val frame = start + i
-            if (frame >= -capture && frame < 0) {
-                val at = (frame + capture).toInt()
-                port.spliceSong[at] = (samples[2 * i] + samples[2 * i + 1]) * 0.5f
-                port.spliceDeck[at] = (loopScratch[2 * i] + loopScratch[2 * i + 1]) * 0.5f
-            }
-            if (frame < -handover) continue
-            val keep = if (frame < 0) (-frame).toFloat() / handover else 0f
-            val l = 2 * i
-            samples[l] = samples[l] * keep + loopScratch[l]
-            samples[l + 1] = samples[l + 1] * keep + loopScratch[l + 1]
-        }
-        if (end >= 0) {
-            loopNextFrame = end
-            port.spliceCaptured = true
-            return true
-        }
-        return false
-    }
-
-    /**
-     * The outgoing side after the takeover: the renderer's mix, block after
-     * block, for as long as the delegate takes it. The song's own input is
-     * never consumed again (false, always), so the renderer keeps coming back.
-     */
-    private fun generateLoop(arm: LoopMixPort.OutArm, outEncoding: PcmEncoding): Boolean {
-        if (outputByteBuffer.hasRemaining()) {
-            val consumed = delegate.handleBuffer(outputByteBuffer, pendingPresentationTimeUs, 0)
-            if (!consumed || outputByteBuffer.hasRemaining()) return false
-        }
-        repeat(MAX_GENERATED_BLOCKS) {
-            val frames = minOf(GENERATED_FRAMES, audioBlock.capacityFrames)
-            audioBlock.reset(frames)
-            arm.renderer.render(loopNextFrame, audioBlock.samples, 0, frames)
-            loopNextFrame += frames
-            dspChain.process(audioBlock)
-            outputByteBuffer.clear()
-            PcmBoundary.encode(sourceBlock = audioBlock, encoding = outEncoding, outputBuffer = outputByteBuffer)
-            outputByteBuffer.flip()
-            val blockUs = loopNextUs
-            loopNextUs += Util.sampleCountToDurationUs(frames.toLong(), configuredSampleRate)
-            processedEndUs = loopNextUs
-            pendingPresentationTimeUs = blockUs
-            pendingAccessUnitCount = 0
-            val consumed = delegate.handleBuffer(outputByteBuffer, blockUs, 0)
-            if (!consumed || outputByteBuffer.hasRemaining()) return false
-        }
-        return false
-    }
-
-    /** The incoming side: nothing heard before the handover, then 25 ms up to full. */
-    private fun silenceUntilHandover(arm: LoopMixPort.InArm, blockUs: Long, frames: Int) {
-        if (blockUs == C.TIME_UNSET || frames <= 0) return
-        loopInStarted = true
-        val rate = configuredSampleRate
-        val start = blockUs - loop.streamOffsetUs
-        val handoverFrames = HANDOVER_SECONDS * rate
-        // Frames from the handover to this block's start (negative: still before it).
-        val past = (start - arm.handoverUs) * rate / 1_000_000.0
-        if (past >= handoverFrames) return
-        val channels = audioBlock.channelCount
-        val samples = audioBlock.samples
-        for (i in 0 until frames) {
-            val into = past + i
-            val gain = when {
-                into <= 0 -> 0f
-                into >= handoverFrames -> 1f
-                else -> (into / handoverFrames).toFloat()
-            }
-            if (gain >= 1f) break
-            val base = i * channels
-            for (c in 0 until channels) samples[base + c] *= gain
-        }
-    }
-
-    /** Shifts are applied only while this player is silent with time to spare. */
-    private fun canShift(arm: LoopMixPort.InArm, presentationTimeUs: Long): Boolean {
-        if (presentationTimeUs == C.TIME_UNSET) return false
-        val trackUs = advanceTimestamp(presentationTimeUs, framesEmittedForInput) - loop.streamOffsetUs
-        return trackUs < arm.handoverUs - SHIFT_MARGIN_US
-    }
-
-    /** [frames] of silence, timed as the next frames on the delegate's clock. */
-    private fun writeSilence(frames: Int, trackBlockUs: Long, outEncoding: PcmEncoding): Boolean {
-        if (outputByteBuffer.hasRemaining()) {
-            val consumed = delegate.handleBuffer(outputByteBuffer, pendingPresentationTimeUs, 0)
-            if (!consumed || outputByteBuffer.hasRemaining()) return false
-        }
-        audioBlock.reset(frames)
-        audioBlock.samples.fill(0f, 0, frames * audioBlock.channelCount)
-        outputByteBuffer.clear()
-        PcmBoundary.encode(sourceBlock = audioBlock, encoding = outEncoding, outputBuffer = outputByteBuffer)
-        outputByteBuffer.flip()
-        val blockUs = trackBlockUs + delegateOffsetUs
-        delegateOffsetUs += Util.sampleCountToDurationUs(frames.toLong(), configuredSampleRate)
-        pendingPresentationTimeUs = blockUs
-        pendingAccessUnitCount = 0
-        // Accepted or not, the frames are the delegate's now (a partial write drains next call).
-        delegate.handleBuffer(outputByteBuffer, blockUs, 0)
-        return true
     }
 
     override fun flush() {
