@@ -1,58 +1,50 @@
-name: Sync upstream and build release
+name: Review upstream sync safely
 
 on:
-  push:
-    branches: [main]
-    paths:
-      - '.github/workflows/sync-upstream.yml'
   workflow_dispatch:
 
 permissions:
-  contents: write
+  contents: read
 
 concurrency:
-  group: fork-sync
+  group: fork-sync-review
   cancel-in-progress: false
 
 jobs:
-  sync:
+  review:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
         with:
-          ref: main
+          ref: ${{ github.ref_name }}
           fetch-depth: 0
-      - name: Apply latest official release as a fork-side sync commit
+      - name: Review latest official release (no push)
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
-          git config user.name 'github-actions[bot]'
-          git config user.email '41898282+github-actions[bot]@users.noreply.github.com'
+          set -euo pipefail
           git remote add upstream https://github.com/TeamBitChord/BitChord.git
           UPSTREAM_TAG=$(gh release view --repo TeamBitChord/BitChord --json tagName --jq .tagName)
           test -n "$UPSTREAM_TAG"
           git fetch upstream "refs/tags/$UPSTREAM_TAG"
           FORK_BASE=$(git rev-parse HEAD)
-          # Apply upstream's net source changes without importing upstream
-          # commits into the push. GitHub's token cannot push their workflow
-          # file commits, even when the final fork workflow tree is restored.
-          if ! git merge --squash -X ours FETCH_HEAD; then
-            # Upstream v1.12 intentionally removed these obsolete sources.
-            # Resolve the two modify/delete conflicts in favour of upstream.
-            git rm -f --ignore-unmatch app/src/main/cpp/jni/loopmix_jni.cpp
-            git rm -f --ignore-unmatch shared/src/commonTest/kotlin/com/music/bitchord/playback/smart/AdvancedAutomixPlannerTest.kt
-          fi
-          if test -n "$(git diff --name-only --diff-filter=U)"; then
-            echo "Unresolved upstream conflicts remain" >&2
-            git diff --name-only --diff-filter=U
+          echo "Reviewing fork $FORK_BASE against upstream $UPSTREAM_TAG"
+          echo "### Upstream sync review" >> "$GITHUB_STEP_SUMMARY"
+          echo "Target: $UPSTREAM_TAG" >> "$GITHUB_STEP_SUMMARY"
+          # Do not silently prefer either side when code overlaps.
+          if ! git merge --squash FETCH_HEAD; then
+            echo "Conflicts require review; no branch was changed." >> "$GITHUB_STEP_SUMMARY"
+            git diff --name-only --diff-filter=U | tee -a "$GITHUB_STEP_SUMMARY"
             exit 1
           fi
+          if test -n "$(git diff --name-only --diff-filter=U)"; then
+            echo "Unresolved conflicts; no branch was changed." >&2
+            exit 1
+          fi
+          # Never import upstream's workflows over the fork's release pipeline.
           git rm -r -f --ignore-unmatch .github/workflows/
           git restore --source="$FORK_BASE" --staged --worktree .github/workflows/
           python3 .github/scripts/check-fork.py
-          git commit -m "Sync upstream $UPSTREAM_TAG while preserving fork patches"
-          git push origin HEAD:main
-  release:
-    needs: sync
-    uses: ./.github/workflows/android.yml
-    secrets: inherit
+          git diff --cached --check
+          git diff --cached --stat >> "$GITHUB_STEP_SUMMARY"
+          echo "Review complete in disposable runner. No commits or pushes were made."

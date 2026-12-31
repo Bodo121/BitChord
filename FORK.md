@@ -46,24 +46,20 @@ not publish an unusable update. Partial signing settings fail with an explanatio
 A fork-signed build cannot update an official APK signed with the author's key;
 back up app data before uninstalling the official build for the first fork install.
 
-Signed builds appear in this fork's Releases, with universal and ABI-specific APKs
-and SHA-256 sums. The in-app updater reads **Bodo121/BitChord** only. Each build
-uses a numeric version such as `1.9.1.27700000` and a monotonic, time-based fork versionCode, so
-subsequent fork releases are detected and install over the prior fork release.
-The version changes happen only in the build workspace, leaving upstream's
-version lines untouched for easier merging.
+Signed main builds appear in this fork's Releases. The integration branch
+builds a signed ARM64 phone APK (without the Wear bundle) and uploads it,
+with the signature, package/ABI checks, SHA-256 and test reports, as Actions
+artifacts only. It never publishes a release. The in-app updater reads
+**Bodo121/BitChord** only. The numeric version and monotonic versionCode are
+set in the build workspace by the existing fork version script.
 
 ## Get official changes and retain the fix
 
-Actions → **Sync upstream and build release** → **Run workflow**.
-This fetches the latest stable `kushagrasinghx/BitChord` release tag, performs a three-way merge retaining
-this fork's patch commits, checks the fix remains integrated, pushes main, then
-explicitly runs the release builder. It works even when upstream is unchanged.
-No manual patch copying, resets or force pushes are used. If upstream changes
-the same code incompatibly, the merge fails before pushing; resolve the conflict
-in a branch, keeping our update URL, repeat policy and workflows, then rerun.
-Use this workflow for syncing; GitHub's destructive 'discard commits' option
-would remove the fork fixes.
+Actions → **Review upstream sync safely** previews a merge of the latest
+stable release from `TeamBitChord/BitChord` without pushing any branch.
+Resolve conflicts on a dedicated integration branch, run the fork checks
+and production tests, and review the signed artifact before merging to main.
+Do not use GitHub's destructive “discard commits” option.
 
 ## Side-by-side identity and release sync
 
@@ -79,6 +75,16 @@ so existing settings are not migrated automatically. Use an exported backup
 when moving data. Google Drive authorization may require an OAuth Android
 client registered for the fork package and signing certificate.
 
-The sync workflow now fetches the latest stable upstream **release tag**, not
-upstream main (v1.10 was published from the v1.9.2 branch). It retains fork
-patches and checks the application IDs before pushing.
+The review workflow fetches the latest stable upstream **release tag** and checks fork application IDs without pushing.
+
+## v1.12 integration
+
+The previous sync had mixed the old upstream LoopMix implementation with the
+new upstream planner. v1.12 deliberately replaced LoopMix with MixPlanner;
+its obsolete native renderer, planner variants and renderer-only test are
+removed rather than restoring incompatible declarations. The entire previous
+fork snapshot remains recoverable from `backup/pre-upstream-2026-12-31`.
+The 42 differing resource files were reviewed by string key/value: all fork
+entries already exist unchanged upstream; v1.12 restores missing translations.
+The Bluetooth policy and its tests, fork-only update source and its tests,
+phone/watch/TV identities, and ARM64 pipeline remain in place.
